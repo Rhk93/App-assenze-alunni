@@ -1,0 +1,34 @@
+name: Compila APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai lo zip
+        run: |
+          Z=$(ls *.zip | head -n1)
+          rm -rf sorgente && mkdir sorgente && unzip -q "$Z" -d sorgente
+          D=$(dirname "$(find sorgente -name settings.gradle | head -n1)")
+          echo "PROJ=$D" >> $GITHUB_ENV
+          if [ ! -f "$D/firma.jks" ]; then keytool -genkeypair -keystore "$D/firma.jks" -alias android -keyalg RSA -keysize 2048 -validity 20000 -storepass android -keypass android -dname "CN=Android"; fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compila
+        run: cd "$PROJ" && gradle assembleRelease --no-daemon
+      - name: Prepara APK
+        run: cp "$PROJ"/build/outputs/apk/release/*.apk RegistroAssenze.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Registro Assenze ${{ github.run_number }}
+          files: RegistroAssenze.apk
