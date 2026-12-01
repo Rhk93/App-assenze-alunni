@@ -1,11 +1,11 @@
-name: Compila APK
+name: Compila app (Android, Windows, Mac)
 on:
   push:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  build:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +23,77 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Compila
+      - name: Compila APK
         run: cd "$PROJ" && gradle assembleRelease --no-daemon
-      - name: Prepara APK
-        run: cp "$PROJ"/build/outputs/apk/release/*.apk RegistroAssenze.apk
+      - run: mkdir out && cp "$PROJ"/build/outputs/apk/release/*.apk out/RegistroAssenze-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai lo zip
+        run: |
+          Z=$(ls *.zip | head -n1)
+          rm -rf sorgente && mkdir sorgente && unzip -q "$Z" -d sorgente
+          D=$(dirname "$(find sorgente -name settings.gradle | head -n1)")
+          rm -rf "$D/desktop/app" && cp -r "$D/src/main/assets" "$D/desktop/app"
+          echo "DESK=$D/desktop" >> $GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Compila per Windows
+        run: cd "$DESK" && npm install --no-audit --no-fund && npx electron-builder --win --publish never
+      - run: mkdir out && cp "$DESK"/dist/*.exe out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai lo zip
+        run: |
+          Z=$(ls *.zip | head -n1)
+          rm -rf sorgente && mkdir sorgente && unzip -q "$Z" -d sorgente
+          D=$(dirname "$(find sorgente -name settings.gradle | head -n1)")
+          rm -rf "$D/desktop/app" && cp -r "$D/src/main/assets" "$D/desktop/app"
+          echo "DESK=$D/desktop" >> $GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Compila per Mac (Intel + Apple Silicon)
+        run: cd "$DESK" && npm install --no-audit --no-fund && npx electron-builder --mac dir --universal --publish never
+      - name: Firma generica e crea il DMG
+        run: |
+          APP=$(find "$DESK/dist" -maxdepth 2 -name "*.app" | head -n1)
+          codesign --force --deep --sign - "$APP"
+          mkdir dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applicazioni
+          mkdir out && hdiutil create -volname "Registro Assenze" -srcfolder dmg -ov -format UDZO out/RegistroAssenze-Mac.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: out/*
+
+  release:
+    needs: [android, windows, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: file
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Registro Assenze ${{ github.run_number }}
-          files: RegistroAssenze.apk
+          files: file/*
